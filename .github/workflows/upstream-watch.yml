@@ -172,7 +172,9 @@ jobs:
           if [ -n "$WANT" ]; then
             python -m pip install --pre "pyntcore==$WANT"
           else
-            python -m pip install --pre --upgrade "pyntcore>=2027,<2028"
+            # 2027.0.0a0, not 2027: a pre-release sorts before its final
+            # version, so ">=2027" would leave out every 2027 alpha.
+            python -m pip install --pre --upgrade "pyntcore>=2027.0.0a0,<2028"
           fi
           python -c "import ntcore; print('pyntcore', ntcore.__version__)"
       - name: Interop tests
@@ -227,14 +229,26 @@ jobs:
         run: |
           gh label create interop-watch --repo "$GITHUB_REPOSITORY" --color f9d0c4 \
             --description "nt4 against the newest pyntcore failed" 2>/dev/null || true
-          version=$(sed -n 's/.*pyntcore \([^ ]*\) (ci.yml.*/\1/p' report-*.md | head -n 1)
+          # A job that failed before its tests (pyntcore wouldn't install)
+          # leaves no report; say so rather than failing here too.
+          shopt -s nullglob
+          reports=(report-*.md)
+          version=unknown
+          if [ ${#reports[@]} -gt 0 ]; then
+            version=$(sed -n 's/.*pyntcore \([^ ]*\) (ci.yml.*/\1/p' "${reports[@]}" | head -n 1)
+          fi
           {
             echo "The weekly interop run against the newest pyntcore failed. If the new"
             echo "ntcore behaves differently, follow it (a conformance scenario shows what it"
             echo "does) and then bump the pyntcore pin in ci.yml."
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo
-            cat report-*.md
+            if [ ${#reports[@]} -gt 0 ]; then
+              cat "${reports[@]}"
+            else
+              echo "No job got as far as the tests: see the run's log (installing pyntcore"
+              echo "is the usual cause)."
+            fi
           } > issue.md
           issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label interop-watch \
             --limit 1 --json number --jq '.[0].number // empty')
