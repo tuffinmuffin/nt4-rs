@@ -570,10 +570,9 @@ impl ServerCore {
     /// client, in milliseconds: the greatest common divisor of its
     /// subscription periods, at most 100 ms.
     ///
-    /// ntcore runs a client's timer at its subscription period only, and
-    /// not at all before it subscribes, so a client that only publishes
-    /// gets its announcements and pings only when someone flushes. The
-    /// 100 ms cap avoids that.
+    /// The cap is so that a client that only publishes, or subscribes with
+    /// a long period, still gets its announcements and pings. (ntcore's is
+    /// 200 ms, its ping interval.)
     pub fn tick_period_ms(&self, id: ClientId) -> u32 {
         match self.remote(id.0) {
             Some(_) => self.clients[id.0]
@@ -769,8 +768,10 @@ impl ServerCore {
 
     // ----- Local API -----
 
-    /// Publish a topic from the server itself. Unlike clients, the server
-    /// may publish `$` topics.
+    /// Publish a topic from the server itself. Names starting with `$` are
+    /// reserved for meta topics, as for clients: publishing one gives an
+    /// [`Event::Warning`], and setting its value
+    /// [`ServerError::UnknownPublisher`].
     ///
     /// ```
     /// use nt4_core::{ServerCore, ServerEvent};
@@ -991,26 +992,34 @@ impl ServerCore {
         ty: NtType,
         properties: &Properties,
     ) {
-        if slot != LOCAL && name.starts_with('$') {
+        // The server's own client too: only ServerCore makes meta topics.
+        if name.starts_with('$') {
             self.warn(format!(
                 "client {slot} publish of reserved topic '{name}' ignored"
             ));
             return;
         }
-        let topic = self.create_topic(Some(slot), name, ty.clone(), properties, false);
-        let client = self.client_mut(slot);
-        if let std::collections::btree_map::Entry::Vacant(e) = client.publishers.entry(pubuid) {
-            e.insert(Publisher { topic, ty });
-            let t = self.topic_mut(topic);
-            if t.clients.entry(slot).or_default().publishers.insert(pubuid) {
-                t.publisher_count += 1;
-            }
-            self.update_meta_topic_pub(topic);
-        } else {
+        // Check the pubuid first: creating a topic announces it, and one
+        // made for a refused publish would have no publisher to delete it.
+        if let Some(topic) = self.client(slot).publishers.get(&pubuid).map(|p| p.topic) {
             self.warn(format!(
                 "client {slot} duplicate publish of pubuid {pubuid}"
             ));
+            // A repeat for the same topic still gets its answer.
+            if *self.topic(topic).name == *name {
+                self.send_announce(slot, topic, Some(pubuid));
+            }
+            return;
         }
+        let topic = self.create_topic(Some(slot), name, ty.clone(), properties, false);
+        self.client_mut(slot)
+            .publishers
+            .insert(pubuid, Publisher { topic, ty });
+        let t = self.topic_mut(topic);
+        if t.clients.entry(slot).or_default().publishers.insert(pubuid) {
+            t.publisher_count += 1;
+        }
+        self.update_meta_topic_pub(topic);
         // Always answer a publish with an announce carrying the pubuid, even
         // if a subscription already announced the topic.
         self.send_announce(slot, topic, Some(pubuid));
@@ -1208,13 +1217,15 @@ impl ServerCore {
         }
     }
 
+    /// Tell a client a topic is gone, if it was announced to it.
     fn send_unannounce(&mut self, slot: usize, topic: usize) {
-        let client = self.clients[slot].as_mut().expect("client exists");
-        let sent = client.announce_sent.entry(topic).or_insert(false);
-        if !*sent {
+        let Some(client) = self.clients[slot].as_mut() else {
+            return;
+        };
+        // Forget the flag: the id may be another topic's next.
+        if client.announce_sent.remove(&topic) != Some(true) {
             return;
         }
-        *sent = false;
         let name = self.topics[topic]
             .as_ref()
             .expect("topic exists")
@@ -1295,7 +1306,8 @@ impl ServerCore {
     }
 
     /// Set the send period of a topic for a client to that of its
-    /// subscriptions.
+    /// subscriptions. With none left it's the default, so that what is
+    /// still queued goes out.
     fn update_period(&mut self, slot: usize, topic: usize) {
         let t = self.topics[topic].as_ref().expect("topic exists");
         let Some(tcd) = t.clients.get(&slot) else {
@@ -1305,12 +1317,16 @@ impl ServerCore {
         let Some(r) = &mut client.remote else {
             return;
         };
-        let period = outgoing::calculate_period(
-            tcd.subscribers
-                .iter()
-                .filter_map(|uid| client.subscribers.get(uid))
-                .map(|s| s.period_ms),
-        );
+        let period = if tcd.subscribers.is_empty() {
+            DEFAULT_PERIOD_MS
+        } else {
+            outgoing::calculate_period(
+                tcd.subscribers
+                    .iter()
+                    .filter_map(|uid| client.subscribers.get(uid))
+                    .map(|s| s.period_ms),
+            )
+        };
         r.outgoing.set_period(topic as i32, period);
     }
 
@@ -1420,6 +1436,9 @@ impl ServerCore {
             return;
         };
         let (meta_pub, meta_sub) = (t.meta_pub, t.meta_sub);
+        // Freed before its meta topics' ids, so ids are reused in ntcore's
+        // order.
+        self.free_topic_ids.push_back(topic);
         if let Some(m) = meta_pub {
             self.delete_topic(m);
         }
@@ -1427,31 +1446,14 @@ impl ServerCore {
             self.delete_topic(m);
         }
 
-        let subscribed: Vec<usize> = self
-            .topic(topic)
-            .clients
-            .iter()
-            .filter(|(_, tcd)| !tcd.subscribers.is_empty())
-            .map(|(&slot, _)| slot)
-            .collect();
-        for slot in subscribed {
-            self.update_period(slot, topic);
+        // Everyone who was told about it: publishers and former subscribers
+        // know this id too, not only current subscribers.
+        for slot in 0..self.clients.len() {
             self.send_unannounce(slot, topic);
-        }
-        // ntcore keys "announced" by topic pointer and leaves it set for
-        // clients that only published; with ids reused, a stale flag would
-        // hide the next topic with this id. Forget it everywhere.
-        for client in self.clients.iter_mut().flatten() {
-            if client.announce_sent.remove(&topic) == Some(true) {
-                if let Some(r) = &mut client.remote {
-                    r.outgoing.erase_id(topic as i32);
-                }
-            }
         }
 
         let t = self.topics[topic].take().expect("checked above");
         self.topic_names.remove(&t.name);
-        self.free_topic_ids.push_back(topic);
     }
 
     fn set_properties_from(&mut self, client: Option<usize>, topic: usize, update: &Properties) {

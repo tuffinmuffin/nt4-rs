@@ -1,7 +1,7 @@
 //! Outgoing queue scenarios ported from ntcore's NetworkOutgoingQueueTest.
 
 // Ported from allwpilib ntcore/src/test/native/cpp/net/NetworkOutgoingQueueTest.cpp
-// at commit 4ccfe967ba1903b1f409b04b99db0922dd3b7318.
+// at commit 3a04a9104501d41c2ea4faf74c307eb6f95d2d0f.
 // Copyright (c) FIRST and other WPILib contributors.
 // The scenarios and expected output come from that file and stay under the
 // WPILib BSD license; see tests/LICENSE-WPILIB.md. The Rust test code was
@@ -522,6 +522,114 @@ fn local_queue_sends_immediately() {
     assert_eq!(wire.binary_sends.len(), 1);
     assert!(wire.text_writes.is_empty());
     assert!(wire.binary_writes.is_empty());
+}
+
+fn announce_new() -> ServerMessage {
+    ServerMessage::Announce {
+        name: "new".into(),
+        id: 1,
+        ty: NtType::Double,
+        pubuid: Some(2),
+        properties: Properties::new(),
+    }
+}
+
+fn unannounce(name: &str) -> ServerMessage {
+    ServerMessage::Unannounce {
+        name: name.into(),
+        id: 1,
+    }
+}
+
+// upstream: "NetworkOutgoingQueueTest PeriodChangeDoesNotMergeReusedIdValues"
+#[test]
+fn period_change_does_not_merge_reused_id_values() {
+    let mut wire = RecordingWire::default();
+    let mut queue = server_queue();
+    let normal = SendMode::Normal;
+    // The old topic is back on the default queue after an unsubscribe.
+    queue.send_value(&mut wire, 1, 10_000, &Value::Double(1.0), normal);
+    queue.send_message(&mut wire, 1, unannounce("old"));
+    queue.erase_id(1);
+
+    // Publish the new topic, then subscribe before either has drained.
+    queue.send_message(&mut wire, 1, announce_new());
+    queue.set_period(1, 20);
+    queue.send_value(&mut wire, 1, 20_000, &Value::Double(2.0), normal);
+    queue.send_value(&mut wire, 1, 30_000, &Value::Double(3.0), normal);
+    queue.send_outgoing(&mut wire, 100, false);
+
+    assert_eq!(wire.binary_writes.len(), 2);
+    assert_eq!(double(&decode_binary(&wire.binary_writes[0], 0).2), 1.0);
+    assert_eq!(double(&decode_binary(&wire.binary_writes[1], 0).2), 3.0);
+}
+
+// upstream: "NetworkOutgoingQueueTest PeriodChangePreservesOtherValuePositions"
+#[test]
+fn period_change_preserves_other_value_positions() {
+    let mut wire = RecordingWire::default();
+    let mut queue = server_queue();
+    let normal = SendMode::Normal;
+    queue.send_value(&mut wire, 1, 10_000, &Value::Double(1.0), normal);
+    queue.send_value(&mut wire, 2, 20_000, &Value::Double(2.0), normal);
+    queue.set_period(1, 20);
+    queue.send_value(&mut wire, 2, 30_000, &Value::Double(3.0), normal);
+    queue.send_outgoing(&mut wire, 100, false);
+
+    assert_eq!(wire.binary_writes.len(), 2);
+    for data in &wire.binary_writes {
+        let (id, _, value) = decode_binary(data, 0);
+        assert_eq!(double(&value), if id == 1 { 1.0 } else { 3.0 });
+    }
+}
+
+// upstream: "NetworkOutgoingQueueTest ReuseAfterPartialWriteUsesDefaultPeriod"
+#[test]
+fn reuse_after_partial_write_uses_default_period() {
+    let mut wire = RecordingWire::default();
+    let mut queue = server_queue();
+    queue.set_period(1, 1000);
+    queue.send_value(&mut wire, 1, 10_000, &Value::Double(1.0), SendMode::Normal);
+    queue.send_message(&mut wire, 1, unannounce("old"));
+    queue.erase_id(1);
+
+    // Accept the value but leave the unannounce queued.
+    wire.text_write_returns = [1].into();
+    queue.send_outgoing(&mut wire, 5, false);
+    assert_eq!(wire.text_writes.len(), 1);
+    assert!(wire.text_writes[0].contains(r#""unannounce""#));
+
+    // A publish reply has no subscription to set its period.
+    queue.send_message(&mut wire, 1, announce_new());
+    queue.send_outgoing(&mut wire, 10, false);
+    assert_eq!(wire.text_writes.len(), 3);
+    assert_eq!(wire.text_writes[1], wire.text_writes[0]);
+    assert!(wire.text_writes[2].contains(r#""new""#));
+
+    queue.send_message(&mut wire, 1, unannounce("new"));
+    queue.erase_id(1);
+    queue.send_outgoing(&mut wire, 110, false);
+    assert_eq!(wire.text_writes.len(), 4);
+    assert!(wire.text_writes[3].contains(r#""unannounce""#));
+}
+
+// upstream: "NetworkOutgoingQueueTest ReusedPublisherIdKeepsUnpublishFirst"
+#[test]
+fn reused_publisher_id_keeps_unpublish_first() {
+    let mut wire = RecordingWire::default();
+    let mut queue = client_queue();
+    queue.set_period(1, 1000);
+    queue.send_message(&mut wire, 1, publish(1, "old"));
+    queue.send_outgoing(&mut wire, 5, false);
+
+    queue.send_message(&mut wire, 1, ClientMessage::Unpublish { pubuid: 1 });
+    queue.erase_id(1);
+    queue.set_period(1, 20);
+    queue.send_message(&mut wire, 1, publish(1, "new"));
+    queue.send_outgoing(&mut wire, 25, false);
+    assert_eq!(wire.text_writes.len(), 3);
+    assert!(wire.text_writes[1].contains(r#""unpublish""#));
+    assert!(wire.text_writes[2].contains(r#""new""#));
 }
 
 // Written by Claude, not ported. ntcore drops a flush that lands within

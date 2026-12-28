@@ -658,10 +658,10 @@ fn topic_ids_are_reused_after_sixteen_are_free() {
         freed.push(id_of(&mut server, &name));
         send(&mut server, a, &[ClientMessage::Unpublish { pubuid: i }]);
     }
-    // 18 free ids now. They were freed meta topics first ($pub$, $sub$),
-    // then the topic, and the oldest comes back first.
+    // 18 free ids now. Each topic's was freed before its meta topics'
+    // ($pub$, $sub$), and the oldest comes back first.
     send(&mut server, a, &[publish("/again", 100, Properties::new())]);
-    assert_eq!(id_of(&mut server, "/again"), freed[0] + 1, "{freed:?}");
+    assert_eq!(id_of(&mut server, "/again"), freed[0], "{freed:?}");
     assert_eq!(server.tick_period_ms(w), 100);
 }
 
@@ -858,4 +858,31 @@ fn a_server_default_on_a_topic_with_a_value_sends_nothing() {
     let p = server.publish("/x", NtType::Double, Properties::new());
     server.set_value(p, Value::Double(9.0), 0).unwrap();
     assert!(values(&flush(&mut server, b, 300)).is_empty());
+}
+
+// ntcore's LoadPersistent refuses these too, but has no test for it.
+#[test]
+fn a_persistent_entry_with_a_reserved_name_is_skipped() {
+    let mut server = ServerCore::new();
+    let errors = server.load_persistent(
+        r#"[{"name":"$clients","type":"int","value":3,"properties":{"persistent":true}},
+            {"name":"/a","type":"int","value":4,"properties":{"persistent":true}}]"#,
+        1,
+    );
+    assert_eq!(errors, ["0: reserved topic '$clients'"]);
+    assert!(!server.dump_persistent().contains("$clients"));
+}
+
+#[test]
+fn the_server_hears_its_own_topic_go_without_a_subscription() {
+    // As for a client that only published: it was told the id, so it is
+    // told when the id is no longer that topic's.
+    let mut server = ServerCore::new();
+    let p = server.publish("/x", NtType::Double, Properties::new());
+    server.unpublish(p);
+    let ev = events(&mut server);
+    assert!(
+        matches!(&ev[..], [ServerEvent::Announced { .. }, ServerEvent::Unannounced { name, .. }] if &**name == "/x"),
+        "{ev:?}"
+    );
 }

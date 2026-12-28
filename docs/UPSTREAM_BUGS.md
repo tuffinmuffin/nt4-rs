@@ -27,7 +27,7 @@ unless noted. Earlier write-up of the two parser bugs:
 - Repro: `[{"method":"unsubscribe","params":{"subuid":2147483647}}]`.
 - Fix: say "subuid out of range".
 
-## 3. Server never sends the `setproperties` ack
+## 3. Server never sends the `setproperties` ack (fixed in v2027.1-1.0-beta)
 
 - Where: `ntcore/src/main/native/cpp/server/ServerClient4Base.cpp:90`,
   `m_storage.SetProperties(nullptr, topic, update);`. With no client, the
@@ -36,7 +36,7 @@ unless noted. Earlier write-up of the two parser bugs:
   for one never get it.
 - nt4: acks the sender (`crates/nt4-core/src/server.rs`).
 
-## 4. Stale "announced" flag after a topic is deleted
+## 4. Stale "announced" flag after a topic is deleted (fixed in v2027.1-1.0-beta)
 
 - Where: each client keeps `DenseMap<ServerTopic*, bool> m_announceSent`
   (`ntcore/src/main/native/cpp/server/ServerClient4Base.hpp:43`).
@@ -47,7 +47,7 @@ unless noted. Earlier write-up of the two parser bugs:
   treated as already announced and never gets its announce (nt4 hit the
   equivalent with reused topic ids).
 - nt4: forgets the flag for every client on delete
-  (`crates/nt4-core/src/server.rs`, near "ntcore keys \"announced\"").
+  (`crates/nt4-core/src/server.rs`, `send_unannounce`).
 
 ## 5. Windows: persistent file mangles characters above U+FFFF
 

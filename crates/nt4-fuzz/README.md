@@ -9,8 +9,8 @@ client's frame), and to the struct schema parser and dynamic struct views
 ## Building
 
 Without `NT4_NTCORE_PYTHON` the fuzzer only runs nt4's own checks (no panics,
-round trips). Set it to a Python interpreter with pyntcore 2027.0.0a8 installed
-(`pip install --pre pyntcore==2027.0.0a8`)
+round trips). Set it to a Python interpreter with pyntcore 2027.1.0b1 installed
+(`pip install --pre pyntcore==2027.1.0b1`)
 to enable the oracle:
 
 ```bash
@@ -97,7 +97,7 @@ those, and nt4 only tracks 2027 and later.
 ```
 oracle/
   oracle.cpp               # C shim over ntcore's WireDecodeBinary/WireDecodeText
-  ntcore-v2027.0.0-alpha-8/  # ntcore internal headers from that allwpilib tag
+  ntcore-v2027.1-1.0-beta/   # ntcore internal headers from that allwpilib tag
 src/
   lib.rs                   # check(), shrink(), generate(), known_deviation(), …
   generator.rs             # structure-aware frame generator (Rng, generate)

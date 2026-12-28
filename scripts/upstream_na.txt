@@ -10,3 +10,8 @@ StructTest StructFixedArrayA               # std::array<T, N> as one struct: wpi
 StructTest StructB                         # structs with a runtime info parameter (Struct<T, I...>); an NtStruct carries its own layout
 StructTest StructArrayB                    # as StructB
 StructTest StructFixedArrayB               # as StructB and StructFixedArrayA
+ServerImplTest DisconnectDuringAnnounce    # a client removed from inside a write to it; ServerCore never calls out (writes are taken with poll_transmit), so nothing can re-enter it
+ServerImplTest DisconnectDuringClientsUpdate # as DisconnectDuringAnnounce
+ServerImplTest DisconnectDuringPublishReply # as DisconnectDuringAnnounce
+ServerImplTest DisconnectDuringRemoveClient # as DisconnectDuringAnnounce
+ServerImplTest DisconnectDuringUnannounce  # as DisconnectDuringAnnounce

@@ -147,7 +147,7 @@ To run the protocol on another runtime, use `nt4-core` directly (its
 ## Compatibility
 
 NT 4.1, with fallback to 4.0, and the RTT subprotocol on the server.
-Tested against ntcore 2027 (pyntcore 2027.0.0a8);
+Tested against ntcore 2027 (pyntcore 2027.1.0b1);
 ntcore 2026 and older are not tracked. Minimum Rust
 version 1.85.
 

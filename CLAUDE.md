@@ -11,8 +11,8 @@ linked from README.md.
 
 Protocol reference: allwpilib `ntcore/doc/networktables4.adoc`. Where the spec
 is vague, match ntcore's behavior (allwpilib `ntcore/src/main/native/cpp/`).
-"ntcore" means ntcore 2027 and later (interop tests, fuzzer oracle and
-benchmark all use pyntcore 2027.0.0a8); ntcore 2026 behavior is not tracked.
+"ntcore" means ntcore 2027 and later (interop tests and fuzzer oracle use
+pyntcore 2027.1.0b1); ntcore 2026 behavior is not tracked.
 
 ## Layout
 

@@ -416,7 +416,8 @@ impl Server {
 
     /// Publish a topic with any type string and initial properties, for
     /// structs and other raw types, or to make a topic `retained` or
-    /// `persistent`.
+    /// `persistent`. Names starting with `$` are reserved for the server's
+    /// meta topics and are refused, with a [`ServerEvent::Warning`].
     ///
     /// ```
     /// # #[tokio::main(flavor = "current_thread")] async fn main() {

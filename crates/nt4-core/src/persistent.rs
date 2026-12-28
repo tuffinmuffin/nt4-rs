@@ -265,6 +265,10 @@ pub(crate) fn parse_entry(item: &Json) -> Result<Entry, String> {
         return Err("expected item to be an object".into());
     };
     let name = get_string(o, "name")?;
+    // Meta topics are the server's own.
+    if name.starts_with('$') {
+        return Err(format!("reserved topic '{name}'"));
+    }
     let ty = get_string(o, "type")?;
     let properties = match o.get("properties") {
         None => return Err("no properties key".into()),

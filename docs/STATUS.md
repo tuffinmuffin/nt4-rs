@@ -232,7 +232,7 @@ It also found three problems, fixed in PR #3:
 `crates/nt4-fuzz` is a differential fuzzer for our own parser (see
 `crates/nt4-fuzz/README.md`). It generates structure-aware frames (MessagePack
 binary, client and server JSON text), decodes each one with `nt4-proto` and
-with ntcore's own decoders from the pyntcore 2027.0.0a8 wheel, and compares the
+with ntcore's own decoders from the pyntcore 2027.1.0b1 wheel, and compares the
 results. It also feeds every frame to `ClientCore` to check for panics, and
 shrinks any failing input. Without `NT4_NTCORE_PYTHON` set it runs only nt4's
 own checks.
@@ -252,7 +252,8 @@ Fixed in `nt4-proto` as a result:
 `crates/nt4-proto/tests/fuzz_regressions.rs` keeps the inputs behind each fix.
 
 nt4 tracks ntcore 2027 and later only (ntcore 2026 goes out of support), so
-the oracle, the interop tests and the benchmark all use pyntcore 2027.0.0a8.
+the oracle and the interop tests use pyntcore 2027.1.0b1 (the benchmark
+numbers above are from 2027.0.0a8).
 Against it the fuzzer reports no mismatches. The intentional differences are
 listed in the fuzzer README: nt4 rejects a few kinds of text that are not
 JSON but that ntcore's parser takes, and it does not copy two ntcore bugs.
@@ -391,7 +392,7 @@ check is enough.
       print. C++ wins where C++ and Java disagree; the disagreements are
       printed as notes. A third source, with `--robotpy <python>`:
       `scripts/robotpy_structs.py` asks RobotPy's `wpiutil.wpistruct`
-      (robotpy-wpimath and robotpy-hal 2027.0.0a8, the same version as the
+      (robotpy-wpimath and robotpy-hal 2027.1.0b1, the same version as the
       interop tests' pyntcore) for every struct type it exposes, which is
       what the compiled C++ reports. Ours must match it in schema, size and
       nested schemas; where it and the parsed headers differ, that's a
@@ -474,6 +475,11 @@ check is enough.
       runs. Now it's started by push (and workflow_dispatch for retries);
       0.3.0 is published by a retry, from the tagged commit. The Prepare
       release button's first real run is the next release.
+   8. Followed allwpilib v2027.1-1.0-beta (issue #30, found by the weekly
+      watch): 18 new ntcore test cases, 13 ported and 5 not applicable
+      (`DisconnectDuring*`: `ServerCore` has no callbacks to re-enter).
+      8 of the 13 failed before the fixes; see `CHANGELOG.md`. Next release:
+      0.4.0, as the server refusing to publish `$` topics is breaking.
 4. **`nt4-photon`, before publishing it** (it is `publish = false` and
    out of `release.yml`'s `CRATES`; nt4 and the other crates don't need
    it):
@@ -519,5 +525,5 @@ cargo test --workspace
 ```
 
 The interop tests and the benchmark need a Python with `pyntcore` installed
-(`pip install --pre pyntcore==2027.0.0a8`); see `crates/nt4/tests/interop` and
+(`pip install --pre pyntcore==2027.1.0b1`); see `crates/nt4/tests/interop` and
 `bench/README.md`.
