@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// The pyntcore version the oracle and its copied headers are for.
-const NTCORE_VERSION: &str = "2027.0.0a8";
-const NTCORE_HEADERS: &str = "ntcore-v2027.0.0-alpha-8";
+const NTCORE_VERSION: &str = "2027.1.0b1";
+const NTCORE_HEADERS: &str = "ntcore-v2027.1-1.0-beta";
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(has_ntcore)");

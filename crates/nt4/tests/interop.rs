@@ -6,7 +6,7 @@
 //! `cargo test` works without Python; CI sets it.
 //!
 //! ```text
-//! python -m venv .venv && .venv/bin/pip install --pre pyntcore==2027.0.0a8
+//! python -m venv .venv && .venv/bin/pip install --pre pyntcore==2027.1.0b1
 //! NT4_INTEROP_PYTHON=.venv/bin/python cargo test -p nt4 --test interop
 //! ```
 

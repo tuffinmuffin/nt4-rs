@@ -1,7 +1,7 @@
 //! Struct layout and value cases ported from wpiutil's DynamicStructTest.
 
 // Ported from allwpilib wpiutil/src/test/native/cpp/struct/DynamicStructTest.cpp
-// at commit 4ccfe967ba1903b1f409b04b99db0922dd3b7318.
+// at commit 3a04a9104501d41c2ea4faf74c307eb6f95d2d0f.
 // Copyright (c) FIRST and other WPILib contributors.
 // The test cases come from that file and stay under the WPILib BSD license;
 // see tests/LICENSE-WPILIB.md. The Rust test code was written by Claude.

@@ -4,6 +4,34 @@ The library crates (`nt4-proto`, `nt4-core`, `nt4-derive`, `nt4`,
 `nt4-wpimath`) share one version number. Pushing the tag `v<version>` publishes them; see "Releasing"
 in README.md.
 
+## Unreleased
+
+Follows ntcore 2027.1 beta 1, whose new tests found server bugs that nt4
+shared.
+
+- A topic that got a deleted topic's id could be announced to a client
+  before the old topic's `unannounce`, or replace its last value, when the
+  two had different update periods. Messages for a reused id now stay in
+  order (`OutgoingQueue::erase_id`).
+- After a client's last subscription to a topic ended, messages still
+  queued for it could wait until something flushed. They go out within the
+  default 100 ms.
+- When a topic is deleted, every client it was announced to gets the
+  `unannounce`: publishers and former subscribers too, not only current
+  subscribers. The server's own events are the same: a
+  `ServerEvent::Unannounced` now also comes for a topic the server only
+  published.
+- A second `publish` with a pubuid already in use no longer creates (and
+  announces) its topic, which then had no publisher and was never deleted.
+- **Breaking**: the server's own code can't publish topics whose names start
+  with `$` any more, as clients can't; they are the server's meta topics.
+  `ServerCore::publish`, `Server::publish` and `Server::publish_generic`
+  give a warning event instead, and setting the value does nothing (or
+  returns `UnknownPublisher`). Entries with such names in a persistent file
+  are skipped, with an error in `Server::persistent_load_errors`.
+- The ported tests, the interop tests and the fuzzer's oracle now follow
+  allwpilib v2027.1-1.0-beta and pyntcore 2027.1.0b1.
+
 ## 0.3.0 (2026-11-19)
 
 Local values now follow ntcore's local storage, so a program sees the values

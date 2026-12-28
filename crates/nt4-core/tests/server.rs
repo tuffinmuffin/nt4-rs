@@ -1,7 +1,7 @@
 //! Server cases ported from ntcore's ServerImplTest.
 
 // Ported from allwpilib ntcore/src/test/native/cpp/server/ServerImplTest.cpp
-// at commit 4ccfe967ba1903b1f409b04b99db0922dd3b7318.
+// at commit 3a04a9104501d41c2ea4faf74c307eb6f95d2d0f.
 // Copyright (c) FIRST and other WPILib contributors.
 // The test cases come from that file and stay under the WPILib BSD license;
 // see tests/LICENSE-WPILIB.md. The Rust test code was written by Claude.
@@ -23,8 +23,9 @@
 use nt4_core::{ClientId, ProtocolVersion, ServerCore, ServerEvent, Transmit};
 use nt4_proto::{
     BinaryMessage, BinaryReader, ClientMessage, NtType, Properties, ServerMessage,
-    SubscriptionOptions, Value, encode_binary, encode_text_frame,
+    SubscriptionOptions, Value, decode_server_text, encode_binary, encode_text_frame,
 };
+use serde_json::Value as Json;
 
 fn ms(t: i64) -> i64 {
     t * 1000
@@ -659,4 +660,270 @@ fn rejects_network_publish_of_reserved_topic() {
             .iter()
             .all(|t| !matches!(t, Transmit::Text(_)))
     );
+}
+
+/// Everything a client is sent by a send that isn't a flush, one line per
+/// message in wire order, without pings. (Upstream checks the mock wire's
+/// call order.)
+fn sent(server: &mut ServerCore, id: ClientId, cur_time_ms: i64) -> Vec<String> {
+    server.send_outgoing(id, ms(cur_time_ms), false);
+    let mut out = Vec::new();
+    for t in drain(server, id) {
+        match t {
+            Transmit::Text(t) => {
+                out.extend(
+                    decode_server_text(&t)
+                        .messages
+                        .into_iter()
+                        .map(|m| match m {
+                            ServerMessage::Announce {
+                                name, id, pubuid, ..
+                            } => {
+                                format!("announce {name} {id} {pubuid:?}")
+                            }
+                            ServerMessage::Unannounce { name, id } => {
+                                format!("unannounce {name} {id}")
+                            }
+                            ServerMessage::Properties { name, update, ack } => {
+                                format!("properties {name} {} {ack}", Json::Object(update))
+                            }
+                        }),
+                );
+            }
+            Transmit::Binary(b) => {
+                for m in BinaryReader::new(&b) {
+                    let m = m.expect("valid binary frame");
+                    out.push(format!("value {} {:?}", m.id, m.value));
+                }
+            }
+            Transmit::Ping => {}
+            Transmit::Close { reason } => panic!("closed: {reason}"),
+        }
+    }
+    out
+}
+
+fn process_unpublish(server: &mut ServerCore, id: ClientId, pubuid: i32) {
+    let msg = ClientMessage::Unpublish { pubuid };
+    server.handle_text(id, 0, &encode_text_frame(&[msg]));
+}
+
+fn periodic(seconds: f64) -> SubscriptionOptions {
+    SubscriptionOptions {
+        periodic: Some(seconds),
+        ..Default::default()
+    }
+}
+
+// upstream: "ServerImplTest AcksOnlyPropertyRequester"
+#[test]
+fn acks_only_property_requester() {
+    let mut server = ServerCore::new();
+    let publisher = add(&mut server, "pub", ProtocolVersion::V4_1);
+    let subscriber = add(&mut server, "sub", ProtocolVersion::V4_1);
+    process_publish(&mut server, publisher, 1, "topic");
+    process_subscribe(&mut server, subscriber, 1, &["topic"], Default::default());
+
+    let mut update = Properties::new();
+    update.insert("unit".into(), "m".into());
+    let msg = ClientMessage::SetProperties {
+        name: "topic".into(),
+        update,
+    };
+    server.handle_text(subscriber, 0, &encode_text_frame(&[msg]));
+
+    let to_subscriber = sent(&mut server, subscriber, 100);
+    assert_eq!(to_subscriber.len(), 2);
+    assert_eq!(to_subscriber[1], r#"properties topic {"unit":"m"} true"#);
+    let to_publisher = sent(&mut server, publisher, 100);
+    assert_eq!(to_publisher.len(), 2);
+    assert_eq!(to_publisher[1], r#"properties topic {"unit":"m"} false"#);
+}
+
+// upstream: "ServerImplTest DuplicatePubUidKeepsOriginalTopic"
+#[test]
+fn duplicate_pub_uid_keeps_original_topic() {
+    let mut server = ServerCore::new();
+    server.subscribe(vec!["original".into(), "other".into()], Default::default());
+    let id = add(&mut server, "pub", ProtocolVersion::V4_1);
+    process_publish(&mut server, id, 1, "original");
+    process_publish(&mut server, id, 1, "other");
+    process_value(&mut server, id, 1, 0, 42.0);
+
+    let events: Vec<_> = std::iter::from_fn(|| server.poll_event()).collect();
+    assert!(
+        matches!(&events[..], [
+            ServerEvent::Announced { name, .. },
+            ServerEvent::Warning(w),
+            ServerEvent::Value { value, .. },
+        ] if &**name == "original"
+            && w == "client 1 duplicate publish of pubuid 1"
+            && value.value == Value::Double(42.0)),
+        "{events:?}"
+    );
+    let first = sent(&mut server, id, 100);
+    assert_eq!(first.len(), 1);
+    assert!(first[0].starts_with("announce original "), "{first:?}");
+
+    // A repeat for the same topic still gets its publish reply.
+    process_publish(&mut server, id, 1, "original");
+    assert_eq!(sent(&mut server, id, 200), first);
+}
+
+// upstream: "ServerImplTest LoopbackClientPingTimer"
+#[test]
+fn loopback_client_ping_timer() {
+    let mut server = ServerCore::new();
+    let (id, _) = server.add_client("loopback", "", true, ProtocolVersion::V4_1);
+    // Upstream's timer is 200 ms; ours is never over 100.
+    assert_eq!(server.tick_period_ms(id), 100);
+    server.send_outgoing(id, ms(200), false);
+    assert_eq!(drain(&mut server, id), [Transmit::Ping]);
+}
+
+// upstream: "ServerImplTest PublisherTimerWithoutSubscriptions"
+#[test]
+fn publisher_timer_without_subscriptions() {
+    let mut server = ServerCore::new();
+    let id = add(&mut server, "pub", ProtocolVersion::V4_1);
+    process_publish(&mut server, id, 1, "topic");
+
+    // 200 upstream; see loopback_client_ping_timer.
+    assert_eq!(server.tick_period_ms(id), 100);
+    server.send_outgoing(id, ms(200), false);
+    let frames = drain(&mut server, id);
+    assert!(
+        matches!(&frames[..], [Transmit::Ping, Transmit::Text(t)] if t.contains(r#""pubuid":1"#)),
+        "{frames:?}"
+    );
+
+    // Slow subscriptions and removing the last one must still allow pings.
+    process_subscribe(&mut server, id, 1, &["topic"], periodic(2.0));
+    assert_eq!(server.tick_period_ms(id), 100);
+    process_subscribe(&mut server, id, 2, &["topic"], periodic(0.02));
+    assert_eq!(server.tick_period_ms(id), 20);
+    process_unsubscribe(&mut server, id, 2);
+    assert_eq!(server.tick_period_ms(id), 100);
+    process_unsubscribe(&mut server, id, 1);
+    assert_eq!(server.tick_period_ms(id), 100);
+    server.send_outgoing(id, ms(400), false);
+    assert_eq!(drain(&mut server, id), [Transmit::Ping]);
+}
+
+// upstream: "ServerImplTest ReservesLocalMetaTopicNames"
+#[test]
+fn reserves_local_meta_topic_names() {
+    let mut server = ServerCore::new();
+    let first = server.publish("$pub$/a", NtType::MsgPack, Properties::new());
+    let events: Vec<_> = std::iter::from_fn(|| server.poll_event()).collect();
+    assert!(
+        matches!(&events[..], [ServerEvent::Warning(w)]
+            if w == "client 0 publish of reserved topic '$pub$/a' ignored"),
+        "{events:?}"
+    );
+
+    // Only the server owns the meta topic, even when it already exists.
+    let a = server.publish("/a", double(), Properties::new());
+    let third = server.publish("$sub$/a", NtType::MsgPack, Properties::new());
+    for id in [a, first, third] {
+        server.unpublish(id);
+    }
+    let announced: Vec<_> = local_events(&mut server)
+        .into_iter()
+        .filter_map(|e| match e {
+            ServerEvent::Announced { name, .. } => Some(name.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(announced, ["/a"]);
+}
+
+// upstream: "ServerImplTest ReusedTopicIdPreservesWireOrder"
+#[test]
+fn reused_topic_id_preserves_wire_order() {
+    for unsubscribe in [false, true] {
+        let mut server = ServerCore::new();
+        let publisher = add(&mut server, "pub", ProtocolVersion::V4_1);
+        let subscriber = add(&mut server, "sub", ProtocolVersion::V4_0);
+        process_subscribe(&mut server, subscriber, 1, &["old"], periodic(1.0));
+        process_subscribe(&mut server, subscriber, 2, &["new"], periodic(0.02));
+        process_publish(&mut server, publisher, 1, "old");
+        let first = sent(&mut server, subscriber, 100);
+        assert_eq!(first.len(), 1);
+        let id: i32 = first[0].split(' ').nth(2).unwrap().parse().unwrap();
+
+        process_value(&mut server, publisher, 1, 10_000, 1.0);
+        if unsubscribe {
+            process_unsubscribe(&mut server, subscriber, 1);
+        }
+        process_unpublish(&mut server, publisher, 1);
+
+        // Each deletion frees a topic and two meta topics. Fill the 16-slot
+        // free list so the next publish reuses the old topic's id.
+        for _ in 0..5 {
+            process_publish(&mut server, publisher, 1, "filler");
+            process_unpublish(&mut server, publisher, 1);
+        }
+        process_publish(&mut server, publisher, 1, "new");
+        process_value(&mut server, publisher, 1, 20_000, 2.0);
+        assert_eq!(
+            sent(&mut server, subscriber, 200),
+            [
+                format!("value {id} Double(1.0)"),
+                format!("unannounce old {id}"),
+                format!("announce new {id} None"),
+                format!("value {id} Double(2.0)"),
+            ],
+            "unsubscribe: {unsubscribe}"
+        );
+
+        process_value(&mut server, publisher, 1, 30_000, 3.0);
+        assert_eq!(
+            sent(&mut server, subscriber, 220),
+            [format!("value {id} Double(3.0)")]
+        );
+    }
+}
+
+// upstream: "ServerImplTest UnannouncesToAllAnnouncedClients"
+#[test]
+fn unannounces_to_all_announced_clients() {
+    let mut server = ServerCore::new();
+    let publisher = add(&mut server, "pub", ProtocolVersion::V4_1);
+    let subscriber = add(&mut server, "sub", ProtocolVersion::V4_1);
+    let unrelated = add(&mut server, "other", ProtocolVersion::V4_1);
+
+    process_publish(&mut server, publisher, 1, "topic");
+    process_subscribe(&mut server, subscriber, 1, &["topic"], Default::default());
+    process_unsubscribe(&mut server, subscriber, 1);
+    process_unpublish(&mut server, publisher, 1);
+
+    let to_publisher = sent(&mut server, publisher, 200);
+    let to_subscriber = sent(&mut server, subscriber, 200);
+    assert_eq!(to_publisher.len(), 2);
+    assert_eq!(to_subscriber.len(), 2);
+    assert!(to_publisher[1].starts_with("unannounce topic "));
+    assert_eq!(to_subscriber[1], to_publisher[1]);
+    assert!(sent(&mut server, unrelated, 200).is_empty());
+}
+
+// upstream: "ServerImplTest UnsubscribedQueuesDrainWithoutFlush"
+#[test]
+fn unsubscribed_queues_drain_without_flush() {
+    let mut server = ServerCore::new();
+    let publisher = add(&mut server, "pub", ProtocolVersion::V4_1);
+    let subscriber = add(&mut server, "sub", ProtocolVersion::V4_1);
+
+    // The first batch sets the next deadline for the queue shared by topics
+    // with no remaining subscriptions. The second batch must still drain.
+    for i in 1..=2 {
+        let name = i.to_string();
+        process_subscribe(&mut server, subscriber, i, &[&name], periodic(10.0));
+        process_publish(&mut server, publisher, i, &name);
+        process_value(&mut server, publisher, i, 0, f64::from(i));
+        process_unsubscribe(&mut server, subscriber, i);
+        let got = sent(&mut server, subscriber, i64::from(i) * 200);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[1].ends_with(&format!("Double({i}.0)")), "{got:?}");
+    }
 }

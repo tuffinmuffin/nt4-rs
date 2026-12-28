@@ -12,7 +12,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # allwpilib commit the ported tests come from. Bump it together with the tests.
-  ALLWPILIB_COMMIT: 4ccfe967ba1903b1f409b04b99db0922dd3b7318
+  ALLWPILIB_COMMIT: 3a04a9104501d41c2ea4faf74c307eb6f95d2d0f
 
 jobs:
   lint:
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install --pre pyntcore==2027.0.0a8
+      - run: python -m pip install --pre pyntcore==2027.1.0b1
       - name: Interop tests
         shell: bash
         run: |
@@ -115,7 +115,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install --pre pyntcore==2027.0.0a8
+      - run: python -m pip install --pre pyntcore==2027.1.0b1
       - name: Build with the ntcore oracle
         run: |
           echo "NT4_NTCORE_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
@@ -210,7 +210,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install --pre pyntcore==2027.0.0a8
+      - run: python -m pip install --pre pyntcore==2027.1.0b1
       - run: echo "NT4_INTEROP_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
       - name: Measure this commit
         run: |
@@ -259,7 +259,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install --pre robotpy-wpimath==2027.0.0a8 robotpy-hal==2027.0.0a8
+      - run: python -m pip install --pre robotpy-wpimath==2027.1.0b1 robotpy-hal==2027.1.0b1
       - name: Fetch ntcore tests and WPILib's struct types at the pinned commit
         run: scripts/fetch_allwpilib.sh allwpilib "$ALLWPILIB_COMMIT"
       - run: python scripts/upstream_audit.py allwpilib

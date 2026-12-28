@@ -278,8 +278,13 @@ type IdMap = HashMap<i32, IdInfo, BuildHasherDefault<IdHasher>>;
 #[derive(Debug, Clone, Copy, Default)]
 struct IdInfo {
     queue_index: usize,
-    /// Index of this id's newest queued value in its queue, if any.
+    /// Index in its queue of the value a newer one may replace, if any.
+    /// Earlier values for the id may be queued too: those of a
+    /// [`SendMode::All`] publisher, or of a previous topic with the same id.
     value_pos: Option<usize>,
+    /// The id was erased, but its queue still has messages. Kept so that
+    /// if the id is used again, its new messages stay behind the old ones.
+    pending_erase: bool,
 }
 
 /// Queued outgoing messages for one connection.
@@ -342,54 +347,76 @@ impl<M: TextMessage> OutgoingQueue<M> {
             i
         };
 
-        match self.id_map.get_mut(&id) {
-            None => {
-                self.id_map.insert(
-                    id,
-                    IdInfo {
-                        queue_index,
-                        value_pos: None,
-                    },
-                );
+        self.assign_queue(id, queue_index);
+    }
+
+    /// Call before queueing for `id`. An id used again after
+    /// [`erase_id`](Self::erase_id) starts on the default queue, like a new
+    /// one, and takes its unsent messages there with it.
+    fn revive(&mut self, id: i32) {
+        if self.id_map.get(&id).is_some_and(|i| i.pending_erase) {
+            self.assign_queue(id, 0);
+        }
+    }
+
+    /// Put `id` on a queue, moving anything unsent there in order.
+    fn assign_queue(&mut self, id: i32, queue_index: usize) {
+        let mut info = self.id_map.get(&id).copied().unwrap_or(IdInfo {
+            queue_index,
+            ..IdInfo::default()
+        });
+        if info.queue_index != queue_index {
+            info.value_pos = self.move_messages(id, info, queue_index);
+            info.queue_index = queue_index;
+        }
+        info.pending_erase = false;
+        self.id_map.insert(id, info);
+    }
+
+    /// Move `id`'s messages to another queue. Returns where its replaceable
+    /// value went, if it has one.
+    fn move_messages(&mut self, id: i32, info: IdInfo, to: usize) -> Option<usize> {
+        let from = info.queue_index;
+        let old = std::mem::take(&mut self.queues[from].msgs);
+        let mut kept = Vec::with_capacity(old.len());
+        let mut value_pos = None;
+        for (pos, entry) in old.into_iter().enumerate() {
+            if entry.id == id {
+                let dest = &mut self.queues[to].msgs;
+                if info.value_pos == Some(pos) {
+                    value_pos = Some(dest.len());
+                }
+                dest.push(entry);
+                continue;
             }
-            Some(info) => {
-                if info.queue_index != queue_index {
-                    let old = std::mem::take(&mut self.queues[info.queue_index].msgs);
-                    let (moved, kept): (Vec<_>, Vec<_>) = old.into_iter().partition(|e| e.id == id);
-                    self.queues[info.queue_index].msgs = kept;
-                    let new_msgs = &mut self.queues[queue_index].msgs;
-                    let mut value_pos = None;
-                    for e in moved {
-                        if matches!(e.item, Item::Value { .. }) {
-                            value_pos = Some(new_msgs.len());
-                        }
-                        new_msgs.push(e);
+            // Other ids' values move up as this id's messages leave.
+            if kept.len() != pos {
+                if let Some(other) = self.id_map.get_mut(&entry.id) {
+                    if other.queue_index == from && other.value_pos == Some(pos) {
+                        other.value_pos = Some(kept.len());
                     }
-                    info.value_pos = value_pos;
-                    // Other ids in the old queue may have shifted.
-                    let old_index = info.queue_index;
-                    info.queue_index = queue_index;
-                    self.reindex_values(old_index);
                 }
             }
+            kept.push(entry);
         }
+        self.queues[from].msgs = kept;
+        value_pos
     }
 
-    /// Recompute `value_pos` for every id in one queue after entries moved.
-    fn reindex_values(&mut self, queue_index: usize) {
-        let msgs = &self.queues[queue_index].msgs;
-        for (id, info) in self.id_map.iter_mut() {
-            if info.queue_index == queue_index {
-                info.value_pos = msgs
-                    .iter()
-                    .rposition(|e| e.id == *id && matches!(e.item, Item::Value { .. }));
-            }
-        }
-    }
-
-    /// Forget `id`'s period, after an unpublish. Queued messages still go out.
+    /// Forget `id`'s period, after an unpublish or unannounce. Queued
+    /// messages still go out, before any sent later for the same id.
     pub fn erase_id(&mut self, id: i32) {
-        self.id_map.remove(&id);
+        let Some(info) = self.id_map.get_mut(&id) else {
+            return;
+        };
+        if self.queues[info.queue_index].msgs.is_empty() {
+            self.id_map.remove(&id);
+        } else {
+            // A later value for this id is another topic's: don't let it
+            // replace one still queued.
+            info.value_pos = None;
+            info.pending_erase = true;
+        }
     }
 
     /// Queue a control message for `id`.
@@ -398,6 +425,7 @@ impl<M: TextMessage> OutgoingQueue<M> {
             wire.send_text(&encode_text(&msg));
             return;
         }
+        self.revive(id);
         let info = *self.id_map.entry(id).or_default();
         let entry = Entry {
             id,
@@ -423,6 +451,9 @@ impl<M: TextMessage> OutgoingQueue<M> {
         // Backpressure: stop sending every value if the queue is too full.
         if mode == SendMode::All && self.total_size >= OUTGOING_LIMIT {
             mode = SendMode::Normal;
+        }
+        if matches!(mode, SendMode::All | SendMode::Normal) {
+            self.revive(id);
         }
         match mode {
             SendMode::Disabled => {}
@@ -530,11 +561,14 @@ impl<M: TextMessage> OutgoingQueue<M> {
             let freed: usize = queue.msgs[..sent].iter().map(Entry::size).sum();
             queue.msgs.drain(..sent);
             self.total_size = self.total_size.saturating_sub(freed);
-            for info in self.id_map.values_mut() {
-                if info.queue_index == queue_index {
-                    info.value_pos = info.value_pos.and_then(|p| p.checked_sub(sent));
+            let drained = queue.msgs.is_empty();
+            self.id_map.retain(|_, info| {
+                if info.queue_index != queue_index {
+                    return true;
                 }
-            }
+                info.value_pos = info.value_pos.and_then(|p| p.checked_sub(sent));
+                !(info.pending_erase && drained)
+            });
 
             // Stay on periodic timing, unless that has fallen behind.
             if unsent == 0 {

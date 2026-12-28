@@ -145,7 +145,7 @@ problems show up before a release.
 
 ```bash
 cargo test --workspace
-# interop tests (optional): python -m pip install --pre pyntcore==2027.0.0a8
+# interop tests (optional): python -m pip install --pre pyntcore==2027.1.0b1
 NT4_INTEROP_PYTHON=$(which python) cargo test -p nt4 --test interop
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
