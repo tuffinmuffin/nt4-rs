@@ -49,7 +49,9 @@ jobs:
           fi
           python3 scripts/prepare_release.py "$VERSION"
           cargo update --workspace
-          cargo publish --workspace --dry-run
+          # The version change is only committed in the next step, and cargo
+          # refuses uncommitted changes without --allow-dirty.
+          cargo publish --workspace --dry-run --allow-dirty
 
       - name: Open the release PR
         run: |
