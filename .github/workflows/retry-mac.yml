@@ -1,0 +1,33 @@
+name: Retry without a Mac
+
+# GitHub often has no Mac free: the job waits about 15 minutes, is cancelled
+# without running a step, and the run counts as failed. When that's all that
+# went wrong, run the failed jobs again, up to ten tries in all. Real
+# failures are left alone. scripts/mac_runners.py decides, and its log says why.
+# release.yml waits for a CI run that is being tried again.
+#
+# GitHub runs this from main only, whatever branch the finished run was on.
+on:
+  workflow_run:
+    workflows: [CI, Upstream watch]
+    types: [completed]
+
+permissions:
+  contents: read
+  # Starting a run again, and reading GitHub's messages on its jobs.
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run it again if no Mac was free
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 scripts/mac_runners.py retry "$RUN_ID" "$ATTEMPT"

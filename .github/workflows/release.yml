@@ -42,6 +42,7 @@ jobs:
     permissions:
       contents: read
       actions: read # to read the CI run of the commit
+      checks: read # and why its jobs failed (scripts/mac_runners.py)
     outputs:
       release: ${{ steps.version.outputs.release }}
       version: ${{ steps.version.outputs.version }}
@@ -124,15 +125,17 @@ jobs:
 
       # CI on main runs the tests on three OSes, the interop tests against
       # ntcore and the MSRV build. Wait for that run on this commit and
-      # require it to have passed, rather than repeating it here.
+      # require it to have passed, rather than repeating it here. A run that
+      # only lacked a free Mac is tried again (retry-mac.yml), about 15
+      # minutes a try for up to ten tries, so keep waiting for those.
       - name: CI passed on this commit
         if: steps.version.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for _ in $(seq 1 90); do
+          for _ in $(seq 1 210); do
             run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" \
-              --event push --limit 1 --json status,conclusion,url --jq '.[0] // empty')
+              --event push --limit 1 --json databaseId,status,conclusion,url --jq '.[0] // empty')
             if [ -z "$run" ]; then
               echo "No CI run for $SHA yet; waiting."
             elif [ "$(jq -r .status <<<"$run")" != completed ]; then
@@ -140,13 +143,15 @@ jobs:
             elif [ "$(jq -r .conclusion <<<"$run")" = success ]; then
               echo "CI passed: $(jq -r .url <<<"$run")"
               exit 0
+            elif python3 scripts/mac_runners.py will-retry "$(jq -r .databaseId <<<"$run")"; then
+              echo "No Mac was free for CI; waiting for its next try: $(jq -r .url <<<"$run")"
             else
               echo "::error::CI didn't pass on this commit ($(jq -r .conclusion <<<"$run")): $(jq -r .url <<<"$run")"
               exit 1
             fi
             sleep 60
           done
-          echo "::error::Gave up waiting for CI on $SHA after 90 minutes."
+          echo "::error::Gave up waiting for CI on $SHA after 3.5 hours."
           exit 1
 
       - run: cargo publish --workspace --dry-run

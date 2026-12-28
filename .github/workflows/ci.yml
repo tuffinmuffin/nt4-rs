@@ -29,6 +29,8 @@ jobs:
       - run: cargo doc --workspace --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: The Mac retry script's tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   # The crates still package and build from what crates.io would get.
   package:

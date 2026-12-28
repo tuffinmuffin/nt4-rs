@@ -119,6 +119,10 @@ CI. A release is one button and one merge:
    repository's `release.yml` in the `Deploy` environment), and creates the
    GitHub release from the changelog section.
 
+When GitHub has no Mac free, a CI job waits 15 minutes and is cancelled, which
+fails the run. `retry-mac.yml` runs it again, up to ten tries, and the release
+waits for that; a real failure still stops it.
+
 GitHub doesn't run CI on a PR a workflow opens, so the release PR shows no
 checks: CI runs on `main` after the merge, and nothing is published unless
 it passes. Opening the PR needs **Settings > Actions > General > Allow GitHub
