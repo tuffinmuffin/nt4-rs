@@ -4,7 +4,7 @@ The library crates (`nt4-proto`, `nt4-core`, `nt4-derive`, `nt4`,
 `nt4-wpimath`) share one version number. Pushing the tag `v<version>` publishes them; see "Releasing"
 in README.md.
 
-## Unreleased
+## 0.4.0 (2026-12-28)
 
 Follows ntcore 2027.1 beta 1, whose new tests found server bugs that nt4
 shared.
